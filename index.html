@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1"/>
+    <title>Jupiter</title>
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #0a0812;
+            font-family: 'Courier New', monospace;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        canvas {
+            display: block;
+            /* The game has no virtual-resolution camera: everything is drawn
+               in literal pixel units against the fixed 1280x720 design
+               resolution (see SCREEN_W/SCREEN_H in src/game/config.rs), the
+               same as the non-resizable desktop window. The canvas's own
+               layout box — which miniquad's resize() in gl.js reads via
+               clientWidth/clientHeight to size the actual WebGL draw buffer —
+               has to stay pinned at exactly that, or the game only ever
+               renders into a 1280x720 corner of a larger buffer and leaves
+               the rest black. Filling the browser window is done separately,
+               below, with a CSS transform that scales the rendered output
+               without touching this box size. */
+            width: 1280px;
+            height: 720px;
+            /* The game renders chunky pixel art; never let the browser
+               smooth it when the canvas is scaled. */
+            image-rendering: pixelated;
+            image-rendering: crisp-edges;
+        }
+
+        .loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #ffc733;
+            font-size: 26px;
+            letter-spacing: 3px;
+            text-shadow: 0 0 12px rgba(255, 199, 51, 0.6);
+            z-index: 100;
+        }
+
+        .controls {
+            position: absolute;
+            bottom: 8px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #7f8ea8;
+            font-size: 12px;
+            letter-spacing: 1px;
+            text-align: center;
+            z-index: 100;
+        }
+    </style>
+</head>
+<body>
+    <div class="loading" id="loading">LOADING JUPITER...</div>
+    <div class="controls">
+        ARROWS / A D turn &nbsp;|&nbsp; UP or W thrust &nbsp;|&nbsp; DOWN or S dive
+        &nbsp;|&nbsp; C climb &nbsp;|&nbsp; Z / J bullets &nbsp;|&nbsp; X / K rocket
+        &nbsp;|&nbsp; ENTER confirm
+    </div>
+
+    <canvas id="glcanvas" tabindex='1'></canvas>
+
+    <!--
+      Vendored from miniquad 0.3.16 (js/gl.js in the crate source) rather than
+      pulled from not-fl3.github.io. That CDN copy is unpinned and has drifted
+      ahead of the miniquad version macroquad 0.3.26 builds against, which fails
+      at startup with "Version mismatch: gl.js version is: 2, miniquad crate
+      version is: 196624". Keep this file in step with the miniquad version in
+      Cargo.lock if macroquad is ever upgraded.
+    -->
+    <script src="js/gl.js"></script>
+
+    <!--
+      Vendored from quad-snd 0.2.8 (js/audio.js in the crate source), pinned in
+      Cargo.lock. Registers itself as a miniquad plugin (audio_init,
+      audio_add_buffer, audio_source_is_loaded, audio_play_buffer,
+      audio_source_set_volume, ...) via miniquad_add_plugin, which gl.js only
+      defines once it has run — so this must load after gl.js and before the
+      load() call below. Without it, every Sound::load().await on the web
+      build spins forever polling audio_source_is_loaded against gl.js's
+      "missing function" stub, which always reports not-loaded, and the game
+      never gets past its startup asset load.
+    -->
+    <script src="js/audio.js"></script>
+
+    <script>
+        // Wrapped in an IIFE: the miniquad bundle already declares a global
+        // `canvas`, and a bare `const canvas` here throws a redeclaration
+        // SyntaxError that kills this whole script block — including load().
+        (function () {
+            // Keyboard focus has to land on the canvas or the game gets no input.
+            const gameCanvas = document.getElementById('glcanvas');
+            gameCanvas.focus();
+            gameCanvas.addEventListener('click', function () { gameCanvas.focus(); });
+
+            // Scales the already-rendered 1280x720 output up or down to fill
+            // the browser window, letterboxing where the window's aspect
+            // ratio doesn't match 16:9. A transform instead of a layout size
+            // change: it never touches clientWidth/clientHeight, so gl.js's
+            // own resize() (see the comment on the canvas rule above) always
+            // sees the fixed design resolution and leaves the WebGL draw
+            // buffer alone.
+            function fitCanvas() {
+                const scale = Math.min(window.innerWidth / 1280, window.innerHeight / 720);
+                gameCanvas.style.transform = 'scale(' + scale + ')';
+            }
+            fitCanvas();
+            window.addEventListener('resize', fitCanvas);
+
+            window.addEventListener('load', function () {
+                setTimeout(function () {
+                    const loading = document.getElementById('loading');
+                    if (loading) loading.style.display = 'none';
+                }, 1500);
+            });
+
+            load("jupiter.wasm");
+        })();
+    </script>
+</body>
+</html>
