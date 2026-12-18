@@ -62,6 +62,79 @@
             text-align: center;
             z-index: 100;
         }
+
+        /* Touch overlay: real DOM buttons, not drawn by the game. They stay
+           a fixed 64px regardless of how much `fitCanvas()` below scales the
+           canvas down for a small screen - that's the whole point of this
+           being a separate layer instead of game-drawn controls, which would
+           shrink with everything else on a phone. Each button fires the same
+           `wasm_exports.touch()` entry point a real on-canvas touch does, at
+           a fixed design-space point mirrored in src/game/input.rs's `geom`
+           module - keep the two in step if either side's layout changes. */
+        .touch-btn {
+            position: fixed;
+            width: 64px;
+            height: 64px;
+            border-radius: 50%;
+            border: none;
+            background: rgba(10, 8, 18, 0.38);
+            box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12);
+            color: #ffe6a8;
+            font-family: 'Courier New', monospace;
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: 1px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 110;
+            touch-action: none;
+            -webkit-user-select: none;
+            user-select: none;
+            -webkit-touch-callout: none;
+            padding: 0;
+        }
+        .touch-btn.held {
+            background: rgba(255, 255, 255, 0.22);
+            box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.75);
+        }
+        #btn-turn-left  { left: 24px;  bottom: 104px; }
+        #btn-turn-right { left: 104px; bottom: 104px; }
+        #btn-rocket     { left: 64px;  bottom: 24px;  font-size: 9px; }
+        #btn-fire       { right: 24px; bottom: 184px; color: #ffdca0; }
+        #btn-thrust     { right: 24px; bottom: 104px; font-size: 9px; }
+        #btn-dive       { right: 24px; bottom: 24px;  }
+
+        .rotate-prompt {
+            display: none;
+            position: fixed;
+            inset: 0;
+            z-index: 200;
+            background: #0b0c12;
+            color: #ffe6a8;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            text-align: center;
+            padding: 0 32px;
+        }
+        .rotate-prompt .title {
+            font-size: 15px;
+            font-weight: 700;
+            letter-spacing: 2px;
+            color: #ffc733;
+        }
+        .rotate-prompt .sub {
+            font-size: 11px;
+            color: #7f8ea8;
+            line-height: 1.5;
+        }
+        /* Jupiter is landscape-only: a portrait phone/tablet gets this
+           instead of a squeezed-down, barely-controllable game. */
+        @media (orientation: portrait) {
+            .rotate-prompt { display: flex; }
+        }
     </style>
 </head>
 <body>
@@ -69,10 +142,22 @@
     <div class="controls">
         ARROWS / A D turn &nbsp;|&nbsp; UP or W thrust &nbsp;|&nbsp; DOWN or S dive
         &nbsp;|&nbsp; C climb &nbsp;|&nbsp; Z / J bullets &nbsp;|&nbsp; X / K rocket
-        &nbsp;|&nbsp; ENTER confirm
+        &nbsp;|&nbsp; ENTER confirm &nbsp;|&nbsp; touch controls on a touchscreen
     </div>
 
     <canvas id="glcanvas" tabindex='1'></canvas>
+
+    <button type="button" class="touch-btn" id="btn-turn-left" aria-label="Turn left">◀<br>TURN</button>
+    <button type="button" class="touch-btn" id="btn-turn-right" aria-label="Turn right">▶<br>TURN</button>
+    <button type="button" class="touch-btn" id="btn-rocket" aria-label="Rocket">ROCKET</button>
+    <button type="button" class="touch-btn" id="btn-fire" aria-label="Fire bullets">FIRE</button>
+    <button type="button" class="touch-btn" id="btn-thrust" aria-label="Thrust">THRUST</button>
+    <button type="button" class="touch-btn" id="btn-dive" aria-label="Dive">DIVE</button>
+
+    <div class="rotate-prompt" id="rotate-prompt">
+        <div class="title">ROTATE YOUR DEVICE</div>
+        <div class="sub">Jupiter plays in landscape only.<br>Turn your phone sideways to continue.</div>
+    </div>
 
     <!--
       Vendored from miniquad 0.3.16 (js/gl.js in the crate source) rather than
@@ -129,6 +214,70 @@
             });
 
             load("jupiter.wasm");
+        })();
+    </script>
+
+    <script>
+        // The DOM touch overlay. Each button calls the exact same
+        // `wasm_exports.touch(phase, id, x, y)` entry point gl.js's own
+        // canvas touchstart/touchend listeners call (see js/gl.js) - so from
+        // Rust's side (macroquad's `touches()`) a press here is
+        // indistinguishable from a real finger on the canvas at that point.
+        // x/y are fixed design-space coordinates (the canvas's own, always
+        // 1280x720 regardless of CSS scale - see the canvas style comment
+        // above), not this button's CSS position, which is sized and placed
+        // in real screen pixels instead and can land anywhere relative to
+        // the scaled-down canvas; only the six points below have to agree
+        // with `src/game/input.rs`'s `geom` module.
+        (function () {
+            const SAPP_EVENTTYPE_TOUCHES_BEGAN = 10;
+            const SAPP_EVENTTYPE_TOUCHES_ENDED = 12;
+            const SAPP_EVENTTYPE_TOUCHES_CANCELLED = 13;
+
+            const BUTTONS = [
+                { dom: 'btn-turn-left', id: 9001, x: 56, y: 584 },
+                { dom: 'btn-turn-right', id: 9002, x: 136, y: 584 },
+                { dom: 'btn-rocket', id: 9003, x: 96, y: 664 },
+                { dom: 'btn-fire', id: 9004, x: 1224, y: 504 },
+                { dom: 'btn-thrust', id: 9005, x: 1224, y: 584 },
+                { dom: 'btn-dive', id: 9006, x: 1224, y: 664 },
+            ];
+
+            function sendTouch(phase, id, x, y) {
+                if (window.wasm_exports && window.wasm_exports.touch) {
+                    window.wasm_exports.touch(phase, id, x, y);
+                }
+            }
+
+            for (const b of BUTTONS) {
+                const el = document.getElementById(b.dom);
+                if (!el) continue;
+
+                el.addEventListener('pointerdown', function (e) {
+                    e.preventDefault();
+                    el.classList.add('held');
+                    el.setPointerCapture(e.pointerId);
+                    sendTouch(SAPP_EVENTTYPE_TOUCHES_BEGAN, b.id, b.x, b.y);
+                });
+                el.addEventListener('pointerup', function (e) {
+                    e.preventDefault();
+                    el.classList.remove('held');
+                    sendTouch(SAPP_EVENTTYPE_TOUCHES_ENDED, b.id, b.x, b.y);
+                });
+                el.addEventListener('pointercancel', function (e) {
+                    e.preventDefault();
+                    el.classList.remove('held');
+                    sendTouch(SAPP_EVENTTYPE_TOUCHES_CANCELLED, b.id, b.x, b.y);
+                });
+                // A finger sliding off the button while still down: release
+                // rather than leave it latched with nothing to clear it.
+                el.addEventListener('pointerleave', function (e) {
+                    if (!el.classList.contains('held')) return;
+                    el.classList.remove('held');
+                    sendTouch(SAPP_EVENTTYPE_TOUCHES_CANCELLED, b.id, b.x, b.y);
+                });
+                el.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+            }
         })();
     </script>
 </body>
