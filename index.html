@@ -229,6 +229,15 @@
         // in real screen pixels instead and can land anywhere relative to
         // the scaled-down canvas; only the six points below have to agree
         // with `src/game/input.rs`'s `geom` module.
+        //
+        // Hit-testing is done by hand against each button's own
+        // getBoundingClientRect() rather than via setPointerCapture - capture
+        // would lock every subsequent event for that finger to whichever
+        // button it went down on, so a thumb rocking from TURN LEFT straight
+        // onto TURN RIGHT (the way you actually dodge a jellyfish) could
+        // never press the second button, only release the first. Tracking
+        // each pointer's current button by hand lets it cross from one
+        // button to another - or to empty space and back - without lifting.
         (function () {
             const SAPP_EVENTTYPE_TOUCHES_BEGAN = 10;
             const SAPP_EVENTTYPE_TOUCHES_ENDED = 12;
@@ -241,7 +250,9 @@
                 { dom: 'btn-fire', id: 9004, x: 1224, y: 504 },
                 { dom: 'btn-thrust', id: 9005, x: 1224, y: 584 },
                 { dom: 'btn-dive', id: 9006, x: 1224, y: 664 },
-            ];
+            ].map(function (b) {
+                return Object.assign(b, { el: document.getElementById(b.dom) });
+            }).filter(function (b) { return b.el; });
 
             function sendTouch(phase, id, x, y) {
                 if (window.wasm_exports && window.wasm_exports.touch) {
@@ -249,34 +260,61 @@
                 }
             }
 
-            for (const b of BUTTONS) {
-                const el = document.getElementById(b.dom);
-                if (!el) continue;
+            function buttonAt(clientX, clientY) {
+                for (const b of BUTTONS) {
+                    const r = b.el.getBoundingClientRect();
+                    if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
+                        return b;
+                    }
+                }
+                return null;
+            }
 
-                el.addEventListener('pointerdown', function (e) {
-                    e.preventDefault();
-                    el.classList.add('held');
-                    el.setPointerCapture(e.pointerId);
-                    sendTouch(SAPP_EVENTTYPE_TOUCHES_BEGAN, b.id, b.x, b.y);
-                });
-                el.addEventListener('pointerup', function (e) {
-                    e.preventDefault();
-                    el.classList.remove('held');
-                    sendTouch(SAPP_EVENTTYPE_TOUCHES_ENDED, b.id, b.x, b.y);
-                });
-                el.addEventListener('pointercancel', function (e) {
-                    e.preventDefault();
-                    el.classList.remove('held');
-                    sendTouch(SAPP_EVENTTYPE_TOUCHES_CANCELLED, b.id, b.x, b.y);
-                });
-                // A finger sliding off the button while still down: release
-                // rather than leave it latched with nothing to clear it.
-                el.addEventListener('pointerleave', function (e) {
-                    if (!el.classList.contains('held')) return;
-                    el.classList.remove('held');
-                    sendTouch(SAPP_EVENTTYPE_TOUCHES_CANCELLED, b.id, b.x, b.y);
-                });
-                el.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+            function press(b) {
+                b.el.classList.add('held');
+                sendTouch(SAPP_EVENTTYPE_TOUCHES_BEGAN, b.id, b.x, b.y);
+            }
+            function release(b, phase) {
+                b.el.classList.remove('held');
+                sendTouch(phase, b.id, b.x, b.y);
+            }
+
+            // pointerId -> the button it's currently over, or null while
+            // down but between buttons. Only pointers that went down on a
+            // button are tracked at all, same as before.
+            const active = new Map();
+
+            document.addEventListener('pointerdown', function (e) {
+                const b = buttonAt(e.clientX, e.clientY);
+                if (!b) return;
+                e.preventDefault();
+                active.set(e.pointerId, b);
+                press(b);
+            });
+            document.addEventListener('pointermove', function (e) {
+                if (!active.has(e.pointerId)) return;
+                e.preventDefault();
+                const prev = active.get(e.pointerId);
+                const next = buttonAt(e.clientX, e.clientY);
+                if (next === prev) return;
+                if (prev) release(prev, SAPP_EVENTTYPE_TOUCHES_ENDED);
+                active.set(e.pointerId, next);
+                if (next) press(next);
+            });
+            document.addEventListener('pointerup', function (e) {
+                if (!active.has(e.pointerId)) return;
+                const b = active.get(e.pointerId);
+                active.delete(e.pointerId);
+                if (b) release(b, SAPP_EVENTTYPE_TOUCHES_ENDED);
+            });
+            document.addEventListener('pointercancel', function (e) {
+                if (!active.has(e.pointerId)) return;
+                const b = active.get(e.pointerId);
+                active.delete(e.pointerId);
+                if (b) release(b, SAPP_EVENTTYPE_TOUCHES_CANCELLED);
+            });
+            for (const b of BUTTONS) {
+                b.el.addEventListener('contextmenu', function (e) { e.preventDefault(); });
             }
         })();
     </script>
